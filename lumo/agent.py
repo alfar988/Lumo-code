@@ -41,7 +41,7 @@ from lumo.ui import (
     acc, C_ACC, C_DIM, C_ERR, C_OK, C_VIO, C_WARN, clip, dim, err, faint, MdStream, ok, out, paint,
     rl, rule, short_path, Spinner, tw, warn,
 )
-from lumo import fixmode
+from lumo import checkpoint, escalate, fixmode, governor
 from lumo.util import cap, human_size, rel
 from lumo.verify import changed_files, CODE_EXTS, file_sig, ui_polish_findings, verify_paths
 
@@ -366,6 +366,8 @@ def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
             out("  " + warn("! step limit of %d reached." % max_steps) + dim(" Type 'continue' to resume."))
             save_history(ctx, "limit")
             return "limit"
+        if phase != "plan":
+            escalate.before_request(ctx)
         guard_context(ctx, phase)
         sp = Spinner("thinking")
         sp.start()
@@ -540,6 +542,13 @@ def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
                                              "\n".join("- " + e for e in errs[:12]) +
                                              "\nFix them now with tools, then run verify_files until it passes. Fix the cause in the code: do not delete the feature that reports it. Do not touch other files."})
                         continue
+                if phase == "build" and ctx.turn.get("regress", 0) < 1 and ctx.turn["tools"] > 0:
+                    ctx.turn["regress"] = 1
+                    reg = checkpoint.regression_message(ctx)      # functions that existed before this task and are gone, a test that passed and now fails
+                    if reg:
+                        out("  " + dim("↻ something from before this task is missing or failing, asking the model to restore it…"))
+                        ctx.messages.append({"role": "user", "content": reg})
+                        continue
                 if polish < 1 and ctx.intent == "build" and ctx.turn["tools"] > 0 and not safelimit.active():
                     polish += 1
                     found = ui_polish_findings(ctx)      # only the pages this request created or changed
@@ -601,6 +610,7 @@ def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
             tool_header(name, args)
             key = loop_key(name, args, ctx.turn.get("edit_seq", 0))
             res = (loop_check(ctx, key) or scope.guard(ctx, name, args) or scope.install_guard(ctx, name, args)
+                   or (governor.before_call(ctx, name, args) if phase != "plan" else None)
                    or prefetched.get(tc["id"]) or exec_tool(ctx, name, args))
             scope.note_result(ctx, res)
             loop_record(ctx, key, res)
@@ -615,6 +625,11 @@ def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
             else:
                 n_ok += 1
             note_recovery(ctx, name, res, failed)
+            gnote = governor.note_call(ctx, name, args, res, failed) if phase != "plan" else ""
+            if gnote:
+                res = res + "\n" + gnote
+            escalate.note(ctx, name, args, res, failed)               # the same error twice: the next steps go to a stronger model
+            checkpoint.note_run(ctx, name, args, res, failed)         # the last test command that passed, for the regression check
             if name in CHECK_TOOLS and (name != "run_shell" or is_check_command(args.get("command", ""))):
                 if failed:
                     ctx.turn["issue"] = {"tool": name, "summary": first_error_line(res)}
@@ -625,6 +640,15 @@ def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
             ctx.messages.append({"role": "tool", "tool_call_id": tc["id"], "content": cap(res)})
             if stop_tool and name == stop_tool and res.startswith("OK"):
                 stop = True
+        if phase != "plan":
+            g_nudge, g_halt = governor.after_round(ctx)
+            if g_halt:
+                out("  " + warn("! stopped: ") + dim(g_halt[0] + ". " + g_halt[1]))
+                save_history(ctx, "stalled")
+                return "limit"
+            if g_nudge:
+                out("  " + dim("↻ going round in circles, asking the model to decide…"))
+                ctx.messages.append({"role": "user", "content": g_nudge})
         badjson = badjson + 1 if bad_round and bad_round == len(calls) else 0
         if (badjson >= 3 or trunc >= 2) and rotate_now(ctx, "repeatedly broken or cut-off tool calls"):
             badjson = trunc = 0
@@ -719,6 +743,7 @@ def run_turn(ctx, user_text):
     if ctx.active_skills:
         out("  " + dim("skills: " + ", ".join(ctx.active_skills)))
     before, comp_before = snapshot(ctx.ws)
+    checkpoint.begin(ctx, user_text)
     ctx.messages.append({"role": "user", "content": expand_mentions(ctx, user_text)})
     if not is_resume_prompt(user_text):
         note_request(ctx, user_text)
@@ -731,7 +756,11 @@ def run_turn(ctx, user_text):
         else:
             run_agent(ctx, "build", set(TOOLS), MAX_STEPS)
     finally:
+        escalate.end(ctx, "turn")
         turn_report(ctx, before, comp_before)
+        cp = checkpoint.finish(ctx)
+        if cp:
+            out("  " + faint("↩ ") + dim("checkpoint %s · /rollback undoes this task" % cp["id"]))
         save_history(ctx, "end of turn")
         try:
             save_config(ctx.cfg)

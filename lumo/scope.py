@@ -18,7 +18,7 @@ from lumo import fixmode
 from lumo.config import HISTORY_DIRNAME
 
 # Reading tools that look into the user's workspace. (read_notes / recall / use_skill read Lumo's own memory and stay available.)
-EXPLORE_TOOLS = {"list_dir", "read_file", "search_files", "find_files", "project_overview"}
+EXPLORE_TOOLS = {"list_dir", "read_file", "search_files", "find_files", "project_overview", "code_map"}
 
 # Words that mean "work on what is already there" (Indonesian and English) ...
 _MODIFY = re.compile(

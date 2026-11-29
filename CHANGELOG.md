@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.14.0] - 2026-11-28
+
+### Fixed
+- **Lumo no longer checks files or adds things without end.** Since 1.13.0 the model decides about reading files, and a weak model could then list, read and verify round and round, or write file after file, until the 60-step limit (a whole day of free requests). `lumo/governor.py` counts the loops, and nothing in it is a keyword list. A step that only looks (reading, listing, searching, web, a shell `cat` or `ls`, a plan update) adds to a count that any real work resets (a file written, something run, the first check after edits). After 7 steps of only looking the model gets one plain nudge (5 in a plain question); after 12 further reads are refused with the reason; after 16 the run ends with a message that says why and how to go on. The same read twice is noted, the third is refused until something changes; a check that already ran with nothing changed in between is refused; a plan of more than 14 steps gets a note and more than 24 is refused. Edits and files with nothing run get a nudge at 10 and 20 and end the run at 30 (or 40 new files). Planning and the helper workers are left alone; `governor: false` in the settings switches it off.
+
+### Added
+- **A checkpoint for every task.** After a task that changed files, `history/checkpoints/<id>/` keeps the original text of every file it overwrote, what it created, deleted and moved. `/checkpoints` lists them (newest first, 12 kept), `/rollback [n]` puts a whole task back after one confirmation, and a rollback is a checkpoint too, so it can be undone. They survive a restart. At the end of a task Lumo also runs a regression check without the model: functions and classes that existed when the task began and are gone now, and the last passing test command (`unittest`, `pytest`, `--selftest`, `npm test`, `cargo test`, `go test` ...) run once more when files changed after it. Only when something is wrong does the model get one extra request to restore it.
+- **A code map.** `lumo/codemap.py` lists every code file (Python, JavaScript, TypeScript, HTML scripts, Lua) with its functions, classes, methods and line ranges, built without the model and refreshed file by file. The new `code_map` tool answers "where is it" (an overview, the outline of one file, or `find` by words) so the model reads only the right range with `read_file(start_line, end_line)`. A repair now starts with a pointer taken from the traceback: "game.py line 9 is inside method Player.update (lines 8-9)". A file with a syntax error still gets its outline. `/map [name]` shows it to you.
+- **A stronger model after the same error twice.** `lumo/escalate.py` compares failures of `run_shell`, `run_python`, `verify_files` and `render_video` by signature (numbers, paths and timings ignored). The second identical failure sends the next 3 requests to the best-ranked coding model that is clearly better than the current one and not resting, then back to the model you chose. Once per message; nothing happens when no stronger model exists. `/escalate on|off`.
+
+### Changed
+- The system prompt and tool rules teach "find before you read" (`code_map`, then a line range) and "do not keep looking, do not keep adding".
+
 ## [1.13.0] - 2026-11-26
 
 ### Fixed

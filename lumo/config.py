@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 
 
 # Older installs used AXION_* / AXON_* variable names; they still work when the LUMO_* one is not set.
@@ -78,7 +78,7 @@ MAXREQ_DEFAULT = 1500
 PLAN_MAX_STEPS = 12
 
 
-READ_TOOLS = {"list_dir", "read_file", "search_files", "find_files", "project_overview", "read_notes", "save_note",
+READ_TOOLS = {"list_dir", "read_file", "search_files", "find_files", "project_overview", "code_map", "read_notes", "save_note",
               "use_skill", "web_search", "web_fetch", "review_website", "verify_files", "system_info",
               "deep_research", "package_info", "learn", "recall"}
 

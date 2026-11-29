@@ -22,6 +22,8 @@ OWN = (r"\b(?:ini|itu|tadi|saya|gw|gue|gua|aku|punya|my|mine|this|that|kode|code
        r"project|proyek|video|program)\b")
 
 _FILE = re.compile(r"(?<![\w/])([\w.\-]+(?:/[\w.\-]+)*\.(?:py|js|mjs|ts|tsx|jsx|html|htm|css|json|sh|lua|luau|java|kt|md|txt|yml|yaml|toml))\b")
+_PY_FRAME = re.compile(r'File "([^"]+)", line (\d+)')
+_COLON = re.compile(r"(?<![\w/])([\w./\-]+\.(?:py|js|mjs|ts|tsx|jsx|html|htm|lua|luau)):(\d+)\b")
 _RESULT_ERR = re.compile(r"^ERROR\b|^ISSUES: [1-9]\d* error|Traceback \(most recent call last\)|\[exit code [1-9]", re.M)
 
 
@@ -74,6 +76,43 @@ def trouble(ctx):
     return None
 
 
+def locations(ctx, limit=3):
+    """Where the newest error points: [(path, line)], the innermost place first. Read from the newest failed tool result in the conversation."""
+    for m in reversed(list(getattr(ctx, "messages", None) or [])[-16:]):
+        if m.get("role") != "tool":
+            continue
+        c = str(m.get("content") or "")
+        if "[exit code 0" in c[-200:]:
+            return []
+        head = c[:6000]
+        if not (_RESULT_ERR.search(head) or _COLON.search(head)):
+            continue
+        found = [(p, int(n)) for p, n in reversed(_PY_FRAME.findall(head))]      # a Python traceback ends at the innermost frame
+        found += [(p, int(n)) for p, n in _COLON.findall(head)]
+        uniq = []
+        for item in found:
+            if item not in uniq:
+                uniq.append(item)
+        return uniq[:limit]
+    return []
+
+
+def where(ctx):
+    """Plain lines that point at the function around each place of the open error, using the code map."""
+    from lumo import codemap
+    rows = []
+    for path, line in locations(ctx):
+        r = codemap.resolve(ctx, path)
+        if not r:
+            continue
+        sym = codemap.locate(ctx, r, line)
+        if sym:
+            rows.append("%s line %d is inside %s %s (lines %d-%d): read_file %s start_line=%d end_line=%d" % (r, line, sym[0], sym[1], sym[2], sym[3], r, max(1, sym[2] - 2), sym[3] + 2))
+        else:
+            rows.append("%s line %d: read_file %s start_line=%d end_line=%d" % (r, line, r, max(1, line - 15), line + 15))
+    return rows
+
+
 def is_followup(ctx, text):
     """A short message right after an error ("coba lagi", "ok benerin") is about that error."""
     t = (text or "").strip()
@@ -89,11 +128,22 @@ def block(ctx, text):
     if tr:
         files = (" Files named in it: %s." % ", ".join(tr["files"])) if tr["files"] else ""
         head += "The last open problem in this chat: %s%s.%s\n" % ((tr["tool"] + ": ") if tr["tool"] else "", tr["line"], files)
+    try:
+        rows = where(ctx)
+        if rows:
+            head += "Where it points (from the code map):\n" + "\n".join("- " + r for r in rows[:3]) + "\n"
+        else:
+            from lumo import codemap
+            mapped = codemap.overview(ctx, 900, 12)
+            if mapped:
+                head += "Code map of the workspace (code_map shows more):\n" + mapped + "\n"
+    except Exception:
+        pass
     return head + (
         "Do these in order and do not skip one:\n"
         "1. Reproduce it: run the file or command that failed, or take the error above; keep the full error text.\n"
-        "2. Open the file the error points at (read_file around the line it names). Reading is allowed: the user asked for a fix. "
-        "If you do not know the file, search_files for the error's name or the symbol.\n"
+        "2. Open the file the error points at: read_file with the line range given above, or around the line the error names. Reading is allowed: the user "
+        "asked for a fix. If you do not know the file, code_map with find=<name> or search_files for the error's name.\n"
         "3. Find the real cause. A wrong name, option or value: look up the right one (video_api, the package docs, the file that defines it), "
         "never guess. Fix that cause with edit_file, and fix every other place with the same mistake in the same edit.\n"
         "4. Run it again and read the result. Repeat until it passes, with at most four different attempts.\n"

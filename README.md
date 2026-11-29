@@ -52,6 +52,10 @@ Explainers, slideshows, stories, 3D scenes, soldiers against zombies and stickma
 - **Copes with unreliable free models:** automatic fallback to other models, rate-limit cooldowns, repair of broken tool-call JSON, recovery from cut-off output.
 - **Stays inside your workspace** unless you approve otherwise, and deletes to a recoverable trash.
 - **Repairs instead of deleting.** When something errors, Lumo fixes the wrong name or call and runs it again; it does not remove the feature that raised the error. A write that drops functions is called out so they can be put back. Messages such as "benerin" or "kok error?" start a short repair routine (reproduce, read the file the error names, fix the cause, run again), and the model itself decides whether a request needs your files.
+- **Finds before it reads.** A code map of every function and class (`/map`, the `code_map` tool) points a repair at the exact lines the error names.
+- **Every task can be rolled back.** A checkpoint holds the original of every file a task touched; `/rollback` undoes the whole task. At the end of a task Lumo notices functions that disappeared and a test that passed and now fails.
+- **Does not go round in circles.** Steps that only look, edits with nothing run, a repeated check and a growing plan are nudged, then refused, then ended with a plain message.
+- **Switches model when stuck.** The same error twice sends the next few requests to a stronger model, then back to yours.
 
 ## Requirements
 
@@ -148,6 +152,10 @@ The key can also come from the `OPENROUTER_API_KEY` environment variable. `LUMO_
 | `/remember [on\|off]` | keep the conversation after a restart (on by default; `/clear` starts a new topic) |
 | `/play [video] [--gallery]` | watch the newest video, or copy it to your phone's Movies folder |
 | `/undo`, `/trash` | revert the last change, restore deleted files |
+| `/checkpoints` | a checkpoint is saved after every task that changes files; lists the last ones |
+| `/rollback [n]` | put a whole task's files back as they were before it (the newest by default); a rollback can be rolled back |
+| `/map [name]` | functions, classes and line ranges in the workspace, without opening the files |
+| `/escalate [on\|off]` | after the same error twice, the next steps go to a stronger model |
 | `/status` | model, permissions, usage today |
 | `/compact` | move the older part of a long conversation to `history/archive/` and keep the newest 15 messages, so each request carries fewer tokens. No model request is used. `/compact summary` has the model write a summary instead |
 

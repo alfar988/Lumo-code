@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from lumo import safelimit, workspace
+from lumo import checkpoint, codemap, safelimit, workspace
 from lumo.compact import compact_archive
 from lumo import search as engine
 from lumo.client import _REAL_GAI, NETSTATE
@@ -142,6 +142,9 @@ HELP = """
   /history · /resume · /notes   memory in the workspace
   /lessons [list|add|forget|on|off]   what Lumo learned from earlier work
   /auto · /access · /undo · /trash · /ps
+  /checkpoints · /rollback [n]   a checkpoint is saved after every task that changes files; /rollback undoes a whole task
+  /map [name]                    functions and classes in the workspace, without opening the files
+  /escalate [on|off]             after the same error twice, the next steps go to a stronger model
   /serve [file] · /open <file> · /verify
   /play [video] [--gallery]     watch the newest video (or copy it to your Movies folder)
   /overview · /ls
@@ -166,7 +169,7 @@ HELP = """
 
 SLASH = ["/help", "/game", "/web", "/ask", "/plan", "/build", "/test", "/fix", "/review", "/readme", "/explain",
          "/refactor", "/models", "/model", "/rotate", "/multiagent", "/banner", "/mode", "/research", "/status", "/abilities", "/history",
-         "/resume", "/notes", "/auto", "/access", "/undo", "/trash", "/ps", "/kill", "/serve", "/open", "/play", "/verify",
+         "/resume", "/notes", "/auto", "/access", "/undo", "/checkpoints", "/rollback", "/map", "/escalate", "/trash", "/ps", "/kill", "/serve", "/open", "/play", "/verify",
          "/overview", "/ls", "/cd", "/skills", "/skill", "/templates", "/ui", "/secret", "/todo", "/compact", "/clear", "/remember", "/save", "/load",
          "/sessions", "/key", "/provider", "/checklimit", "/tokens", "/net", "/wakelock", "/init", "/search", "/dig", "/lessons", "/exit"]
 
@@ -776,6 +779,18 @@ def handle_command(ctx, line):
         cmd_secret(ctx, arg)
     elif cmd == "/undo":
         do_undo(ctx)
+    elif cmd in ("/checkpoints", "/cp"):
+        checkpoint.show_list(ctx)
+    elif cmd == "/rollback":
+        checkpoint.rollback_command(ctx, rest)
+    elif cmd == "/map":
+        codemap.show(ctx, rest)
+    elif cmd == "/escalate":
+        word = str(rest or "").strip().lower()
+        if word in ("on", "off"):
+            ctx.cfg["escalate"] = word == "on"
+            save_config(ctx.cfg)
+        out("  escalate " + (ok("on") if ctx.cfg.get("escalate", True) else warn("off")) + dim("  (the same error twice: the next 3 requests go to a stronger model, then back)"))
     elif cmd == "/trash":
         cmd_trash(ctx, arg)
     elif cmd == "/ps":
