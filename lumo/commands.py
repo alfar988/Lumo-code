@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from lumo import checkpoint, codemap, safelimit, workspace
+from lumo import mcp
 from lumo.compact import compact_archive
 from lumo import search as engine
 from lumo.client import _REAL_GAI, NETSTATE
@@ -157,7 +158,7 @@ HELP = """
   /compact [summary]            archive the older chat (newest 15 messages stay) to save tokens
   /todo · /clear · /save · /load
   /remember [on|off]            keep the conversation after a restart (on by default)
-  /key [provider] · /tokens · /net · /wakelock · /exit
+  /key [provider] · /tokens · /net · /mcp · /wakelock · /exit
 
 %s
   !command    run a shell command (live output)
@@ -171,7 +172,7 @@ SLASH = ["/help", "/game", "/web", "/ask", "/plan", "/build", "/test", "/fix", "
          "/refactor", "/models", "/model", "/rotate", "/multiagent", "/banner", "/mode", "/research", "/status", "/abilities", "/history",
          "/resume", "/notes", "/auto", "/access", "/undo", "/checkpoints", "/rollback", "/map", "/escalate", "/trash", "/ps", "/kill", "/serve", "/open", "/play", "/verify",
          "/overview", "/ls", "/cd", "/skills", "/skill", "/templates", "/ui", "/secret", "/todo", "/compact", "/clear", "/remember", "/save", "/load",
-         "/sessions", "/key", "/provider", "/checklimit", "/tokens", "/net", "/wakelock", "/init", "/search", "/dig", "/lessons", "/exit"]
+         "/sessions", "/key", "/provider", "/checklimit", "/tokens", "/net", "/mcp", "/wakelock", "/init", "/search", "/dig", "/lessons", "/exit"]
 
 
 def cmd_skill(ctx, parts):
@@ -842,6 +843,8 @@ def handle_command(ctx, line):
         return "PROMPT:Audit the website %s with review_website, then give a structured review: summary, main problems, and prioritized fixes (high/medium/low) with concrete steps." % rest
     elif cmd == "/mode":
         cmd_mode(ctx, arg)
+    elif cmd == "/mcp":
+        mcp.command(arg)
     elif cmd == "/net":
         cmd_net(ctx, arg)
     elif cmd == "/plan":

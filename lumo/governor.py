@@ -1,6 +1,6 @@
 """Governor: ends a run that goes round in circles.
 
-The step limit (60 requests per message) is far too generous for a free model with 50 requests a day. The runaways seen in practice:
+The step limit (120 requests per message) is far too generous for a free model with 50 requests a day. The runaways seen in practice:
 
   * looking: list_dir, read_file, search_files ... again and again, nothing changed or run,
   * adding: file after file, edit after edit, nothing run, nothing finished,

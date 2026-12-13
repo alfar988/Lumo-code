@@ -49,7 +49,7 @@ HISTORY_FILE = HOME_DIR / "input_history"
 UA = "Mozilla/5.0 (compatible; LumoCode/%s; +https://github.com/alfar988/Lumo-code)" % VERSION
 
 
-MAX_STEPS = 60             # max steps (requests) per user message
+MAX_STEPS = 120            # max steps (requests) per user message
 
 
 MAX_TOOL_OUTPUT = 14000    # max characters of a tool result sent to the model

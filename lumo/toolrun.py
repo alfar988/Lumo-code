@@ -27,6 +27,8 @@ def tool_label(name, a, w):
         v = a.get(k)
         return "" if v is None else str(v)
 
+    if name.startswith("mcp__"):
+        return clip(name[5:].replace("__", " · "), w)
     if name == "run_shell":
         s = g("command").replace("\n", " ⏎ ")
         return clip(("[bg] " if a.get("background") else "") + s, w)

@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from lumo import guard, multiagent, safelimit, scope
+from lumo import mcp
 from lumo.memory import restore_for_continue
 from lumo.client import err_reason, stream_chat
 from lumo.config import (
@@ -357,6 +358,8 @@ def call_model(ctx, phase, tools, on_text, on_status, ui):
 def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
     """Model <-> tool loop. Returns: done | stop_tool | error | limit."""
     hidden = set(safelimit.hidden_tools(ctx.task)) | multiagent.hidden_tools(ctx)
+    if allowed and phase != "plan":
+        allowed = set(allowed) | set(mcp.names())
     schemas = slim_schemas([t["schema"] for n, t in TOOLS.items() if n in allowed and n not in hidden], tight=safelimit.maximum())
     empty = nudges = steps = badjson = trunc = verifs = relogin = err_streak = polish = issue_nudges = 0
     reviewed = False

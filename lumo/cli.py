@@ -12,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 
+from lumo import mcp
 from lumo.agent import run_turn
 from lumo.banner import print_header, STYLE_ALIASES, STYLES
 from lumo.client import NETSTATE
@@ -274,6 +275,7 @@ def main():
         auto_pick_model(ctx)
     out()
     banner(ctx)
+    mcp.start()
 
     first_prompt = None
     st = peek_history(ctx)

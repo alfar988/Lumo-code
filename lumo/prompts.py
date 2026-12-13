@@ -7,6 +7,7 @@ from datetime import datetime
 
 from lumo import fixmode
 from lumo import multiagent, safelimit
+from lumo import mcp
 from lumo.config import APP_DIR, BUNDLED_SKILLS_DIR, PROMPTS_DIR, TEMPLATES_DIR
 from lumo.knowledge import lessons_block
 from lumo.memory import earlier_requests_block, handoff_text, plan_markdown, read_notes_text
@@ -169,4 +170,6 @@ def build_system(ctx, phase="build"):
     if phase == "chat" and getattr(ctx, "vague", False):
         parts.append("## This message\nIt is only a greeting, a ping or an interjection. Answer in one short, plain sentence in the user's language and ask what they need. "
                      "Do not continue earlier work, do not bring up earlier tasks or files, and do not call tools.")
+    if not getattr(ctx, "vague", False) and mcp.prompt_note():
+        parts.append(mcp.prompt_note())
     return "\n\n".join(parts)
