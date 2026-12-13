@@ -8,6 +8,7 @@ from datetime import datetime
 from lumo import fixmode
 from lumo import multiagent, safelimit
 from lumo import mcp
+from lumo.config import BUNDLED_SKILLS_DIR
 from lumo.config import APP_DIR, BUNDLED_SKILLS_DIR, PROMPTS_DIR, TEMPLATES_DIR
 from lumo.knowledge import lessons_block
 from lumo.memory import earlier_requests_block, handoff_text, plan_markdown, read_notes_text
@@ -172,4 +173,6 @@ def build_system(ctx, phase="build"):
                      "Do not continue earlier work, do not bring up earlier tasks or files, and do not call tools.")
     if not getattr(ctx, "vague", False) and mcp.prompt_note():
         parts.append(mcp.prompt_note())
+    if getattr(ctx, "studio_mode", False) and not getattr(ctx, "vague", False):    # only /studio-roblox-game turns it on
+        parts.append((BUNDLED_SKILLS_DIR / "command" / "studio-roblox-game.md").read_text(encoding="utf-8"))
     return "\n\n".join(parts)

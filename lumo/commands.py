@@ -159,6 +159,7 @@ HELP = """
   /todo · /clear · /save · /load
   /remember [on|off]            keep the conversation after a restart (on by default)
   /key [provider] · /tokens · /net · /mcp · /wakelock · /exit
+  /studio-roblox-game [request | off]   Roblox expert mode (UI + systems)
 
 %s
   !command    run a shell command (live output)
@@ -172,7 +173,7 @@ SLASH = ["/help", "/game", "/web", "/ask", "/plan", "/build", "/test", "/fix", "
          "/refactor", "/models", "/model", "/rotate", "/multiagent", "/banner", "/mode", "/research", "/status", "/abilities", "/history",
          "/resume", "/notes", "/auto", "/access", "/undo", "/checkpoints", "/rollback", "/map", "/escalate", "/trash", "/ps", "/kill", "/serve", "/open", "/play", "/verify",
          "/overview", "/ls", "/cd", "/skills", "/skill", "/templates", "/ui", "/secret", "/todo", "/compact", "/clear", "/remember", "/save", "/load",
-         "/sessions", "/key", "/provider", "/checklimit", "/tokens", "/net", "/mcp", "/wakelock", "/init", "/search", "/dig", "/lessons", "/exit"]
+         "/sessions", "/key", "/provider", "/checklimit", "/tokens", "/net", "/mcp", "/studio-roblox-game", "/wakelock", "/init", "/search", "/dig", "/lessons", "/exit"]
 
 
 def cmd_skill(ctx, parts):
@@ -843,6 +844,14 @@ def handle_command(ctx, line):
         return "PROMPT:Audit the website %s with review_website, then give a structured review: summary, main problems, and prioritized fixes (high/medium/low) with concrete steps." % rest
     elif cmd == "/mode":
         cmd_mode(ctx, arg)
+    elif cmd == "/studio-roblox-game":
+        ctx.studio_mode = rest.lower() != "off"
+        if not ctx.studio_mode:
+            out("  " + ok("✓ Roblox Studio skill off"))
+        else:
+            out("  " + ok("✓ Roblox Studio skill on") + dim("  (turn off: /studio-roblox-game off)"))
+            if rest:
+                return "BUILD:" + rest
     elif cmd == "/mcp":
         mcp.command(arg)
     elif cmd == "/net":
