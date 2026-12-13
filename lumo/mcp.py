@@ -14,10 +14,13 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
+from urllib.parse import urljoin, urlparse
 
 from lumo.config import HOME_DIR, VERSION
 from lumo.state import ToolError, ask
+from lumo.ui import rl
 from lumo.tools.registry import TOOLS
 from lumo.ui import C_VIO, dim, err, ok, out, warn
 
@@ -26,11 +29,25 @@ PROTOCOL = "2025-06-18"
 SERVERS = {}
 
 
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    """Keeps the POST on 307/308 to the same host (servers often move /mcp to /mcp/)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if code in (307, 308) and urlparse(newurl).netloc == urlparse(req.full_url).netloc:
+            return urllib.request.Request(newurl, req.data, dict(req.header_items()), method=req.get_method())
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
+
+OPEN = urllib.request.build_opener(_Redirect).open
+
+
 class Server:
     def __init__(self, name, spec):
         self.name, self.spec, self.url = name, spec, spec.get("url")
         self.timeout = spec.get("timeout", 120)
-        self.proc = self.session = self.protocol = None
+        self.proc = self.session = self.protocol = self.endpoint = None
         self.ids, self.tools, self.q = 0, [], queue.Queue()
         self.lock = threading.Lock()
 
@@ -42,8 +59,17 @@ class Server:
             self.proc = subprocess.Popen([shutil.which(cmd) or cmd] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, env=env, start_new_session=os.name != "nt")
             threading.Thread(target=self._read, daemon=True).start()
-        res = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
-                                          "clientInfo": {"name": "lumo-code", "version": VERSION}}, 60)
+        elif urlparse(self.url).path.rstrip("/").endswith("/sse"):
+            self._open_sse()
+        hello = {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "lumo-code", "version": VERSION}}
+        wait = 30 if self.url else 60
+        try:
+            res = self.request("initialize", hello, wait)
+        except urllib.error.HTTPError as e:
+            if self.endpoint or e.code not in (400, 404, 405):
+                raise
+            self._open_sse()                  # an older server that only speaks HTTP+SSE
+            res = self.request("initialize", hello, wait)
         self.protocol = res.get("protocolVersion", PROTOCOL)
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         cursor = None
@@ -72,16 +98,16 @@ class Server:
                 self.q.put(msg)
         self.q.put(None)                      # the server exited
 
-    def send(self, msg):
+    def send(self, msg, timeout=None):
         if self.url:
-            return self._post(msg)
+            return self._post(msg, timeout or self.timeout)
         try:
             self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
             self.proc.stdin.flush()
         except (OSError, ValueError):
             raise ToolError("MCP server '%s' exited" % self.name)
 
-    def _post(self, msg):
+    def _headers(self):
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "User-Agent": "lumo-code/" + VERSION}
         headers.update({k: os.path.expandvars(str(v)) for k, v in self.spec.get("headers", {}).items()})
@@ -89,8 +115,44 @@ class Server:
             headers["Mcp-Session-Id"] = self.session
         if self.protocol:
             headers["MCP-Protocol-Version"] = self.protocol
-        req = urllib.request.Request(self.url, json.dumps(msg).encode("utf-8"), headers)
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+        return headers
+
+    def _open_sse(self):
+        stream = OPEN(urllib.request.Request(self.url, headers=dict(self._headers(), Accept="text/event-stream")), timeout=3600)
+        ready = threading.Event()
+        threading.Thread(target=self._read_sse, args=(stream, ready), daemon=True).start()
+        if not ready.wait(30) or not self.endpoint:
+            raise ToolError("the server sent no SSE endpoint")
+
+    def _read_sse(self, stream, ready):
+        event = "message"
+        try:
+            for raw in stream:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    event = "message"
+                elif line.startswith("event:"):
+                    event = line[6:].strip()
+                elif line.startswith("data:") and event == "endpoint":
+                    self.endpoint = urljoin(self.url, line[5:].strip())
+                    ready.set()
+                elif line.startswith("data:"):
+                    try:
+                        msg = json.loads(line[5:])
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict):
+                        self.q.put(msg)
+        except (OSError, ValueError):
+            pass
+        ready.set()
+        self.q.put(None)
+
+    def _post(self, msg, timeout):
+        req = urllib.request.Request(self.endpoint or self.url, json.dumps(msg).encode("utf-8"), self._headers())
+        with OPEN(req, timeout=timeout) as r:
+            if self.endpoint:
+                return None                   # HTTP+SSE: the reply arrives on the stream
             self.session = r.headers.get("Mcp-Session-Id") or self.session
             if "id" not in msg:
                 return None
@@ -110,8 +172,8 @@ class Server:
         with self.lock:
             self.ids += 1
             msg = {"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params}
-            reply = self.send(msg)
-            if not self.url:
+            reply = self.send(msg, timeout)
+            if not self.url or self.endpoint:
                 reply = self._wait(self.ids, timeout or self.timeout)
         if "error" in reply:
             raise ToolError(reply["error"].get("message", "MCP error"))
@@ -226,27 +288,38 @@ def prompt_note():
             "\nWhen the request is about one of these apps, work inside it with these tools instead of writing local files.")
 
 
-def add_roblox():
-    if sys.platform == "darwin":
+def add_roblox(url=""):
+    """Asks for the MCP server URL, so it works on a phone too. Enter alone uses a Studio on this computer."""
+    local = sys.platform == "darwin" or os.name == "nt" or "microsoft" in platform.release().lower()
+    if not url:
+        out("  " + dim("Paste your Roblox MCP server URL." + ("  (Enter = Studio on this computer)" if local else "")))
+        try:
+            url = input(rl("  MCP URL \u203a "))
+        except (EOFError, KeyboardInterrupt):
+            return out("")
+    url = url.strip().strip("\"'<>")
+    if url.lower().startswith(("http://", "https://")):
+        spec = {"url": url}
+    elif url or not local:
+        return out("  " + warn("! cancelled: the URL must start with http:// or https://"))
+    elif sys.platform == "darwin":
         spec = {"command": "/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP"}
-    elif os.name == "nt" or "microsoft" in platform.release().lower():      # Windows or WSL
-        spec = {"command": "cmd.exe", "args": ["/c", "%LOCALAPPDATA%\\Roblox\\mcp.bat"]}
     else:
-        out("  " + warn("! Roblox Studio only runs on Windows/macOS.") +
-            dim(" Expose its MCP over HTTP from that PC, then add {\"url\": ...} to %s" % CONFIG))
-        return
+        spec = {"command": "cmd.exe", "args": ["/c", "%LOCALAPPDATA%\\Roblox\\mcp.bat"]}
     data = {"mcpServers": load()}
     data["mcpServers"]["Roblox_Studio"] = spec
     HOME_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG.write_text(json.dumps(data, indent=2), encoding="utf-8")
     start()
+    if "Roblox_Studio" not in SERVERS:
+        out("  " + dim("URL saved. Check the server, then /mcp reload, or /mcp roblox with a new URL."))
 
 
 def command(args):
     sub = args[0].lower() if args else ""
     try:
         if sub == "roblox":
-            add_roblox()
+            add_roblox(args[1] if len(args) > 1 else "")
         elif sub == "reload":
             start()
         else:
