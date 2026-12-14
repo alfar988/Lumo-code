@@ -28,6 +28,13 @@ from lumo.ui import C_VIO, dim, err, ok, out, warn
 CONFIG = HOME_DIR / "mcp.json"
 PROTOCOL = "2025-06-18"
 SERVERS = {}
+READONLY = set()                              # tools the server marks as read-only: no permission question, usable while planning
+APP = re.compile(r"\b(roblox|rustudio|studio|rblx|explorer|place|map|game|mcp|serverscriptservice|startergui|replicatedstorage)\b", re.I)
+
+
+def mentions(text):
+    """True when a message is about an app Lumo can be connected to."""
+    return bool(APP.search(text or ""))
 
 
 class _Redirect(urllib.request.HTTPRedirectHandler):
@@ -238,12 +245,17 @@ def _register(srv, t):
     params["type"] = "object"
     params.setdefault("properties", {})
 
+    readonly = bool((t.get("annotations") or {}).get("readOnlyHint"))
+    if readonly:
+        READONLY.add(name)
+
     def run(args, ctx, remote=t["name"], bare=not params["properties"]):
         if bare:                              # slim_schemas adds "reason" to empty schemas
             args = {k: v for k, v in args.items() if k != "reason"}
-        allowed, why = ask(ctx, "MCP " + srv.name, remote, [json.dumps(args, ensure_ascii=False)[:200]])
-        if not allowed:
-            return "DENIED: the user refused this call. " + why
+        if not readonly:
+            allowed, why = ask(ctx, "MCP " + srv.name, remote, [json.dumps(args, ensure_ascii=False)[:200]])
+            if not allowed:
+                return "DENIED: the user refused this call. " + why
         return srv.call(remote, args)
 
     TOOLS[name] = {"fn": run, "schema": {"type": "function", "function": {
@@ -261,6 +273,7 @@ def stop():
     for srv in SERVERS.values():
         srv.stop()
     SERVERS.clear()
+    READONLY.clear()
     for n in names():
         TOOLS.pop(n)
 
@@ -315,8 +328,26 @@ def start(login=False):
 def prompt_note():
     if not SERVERS:
         return ""
-    return ("## Connected apps (MCP)\n" + "\n".join("- %s: tools mcp__%s__*" % (n, _safe(n)) for n in SERVERS) +
-            "\nWhen the request is about one of these apps, work inside it with these tools instead of writing local files.")
+    lines = []
+    for n, srv in SERVERS.items():
+        look = [t["name"] for t in srv.tools if re.search(r"tree|place_info|read_output|list_", t["name"])][:4]
+        lines.append("- %s: %d tools named mcp__%s__*%s" % (n, len(srv.tools), _safe(n), "".join(
+            (", to look around start with " if i == 0 else ", ") + _safe("mcp__%s__%s" % (n, x)) for i, x in enumerate(look))))
+    return ("## Connected apps (MCP): you are connected LIVE right now\n" + "\n".join(lines) +
+            "\nThese tools read and change the user's real open project in that app. This is not a simulation, and the "
+            "workspace-only file rule does not apply to them. When the user asks what is in their Studio, game or place, or "
+            "asks to make or fix something there, CALL the tools first and answer from their results. Never say you cannot see "
+            "or access it, and never claim a change that no tool call confirmed. Work inside the app, not in local files.")
+
+
+def ensure(text):
+    """A request about a connected app while its server is not connected: connect now, asking for sign-in if needed."""
+    try:
+        missing = [n for n, spec in load().items() if n not in SERVERS and not spec.get("disabled")]
+    except (OSError, ValueError, AttributeError):
+        return
+    if missing and mentions(text):
+        start(login=True)
 
 
 def add_roblox(url=""):

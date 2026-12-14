@@ -47,6 +47,9 @@ _PING = re.compile(
     r"(?:\s+(?:lumo|lu|bro|bang|kak|min|bot|ai))?[\s!?.,~]*$", re.I)
 
 
+_ASKS = re.compile(r"\b(liat|lihat|cek|baca|buka|benerin|perbaiki|fix|buat|bikin|tambah|ubah|hapus|tolong|check|make|create|add)\b", re.I)
+
+
 def is_vague(text):
     """A greeting, a ping or just punctuation: nothing to act on. The answer is one friendly line and a question; no tools, and no going back to old work."""
     t = (text or "").strip()
@@ -54,7 +57,12 @@ def is_vague(text):
         return True
     if not re.search(r"[^\W_]", t, re.U):                       # only punctuation or emoji
         return True
-    return bool(_PING.match(t)) or is_smalltalk(t)
+    if _PING.match(t):
+        return True
+    from lumo import mcp                                        # late import: mcp loads the tool registry, which uses this module
+    if mcp.SERVERS and mcp.mentions(t):                          # "halo, liat isi studio gw" is a request, not a greeting
+        return False
+    return is_smalltalk(t) and not _ASKS.search(t)
 
 
 # Package managers: installing, searching or updating software is never done on the model's own initiative.

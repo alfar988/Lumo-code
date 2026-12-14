@@ -275,7 +275,7 @@ def main():
         auto_pick_model(ctx)
     out()
     banner(ctx)
-    mcp.start()
+    mcp.start(login=not args.prompt)          # asks for sign-in right away when a saved server needs it
 
     first_prompt = None
     st = peek_history(ctx)

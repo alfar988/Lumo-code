@@ -358,8 +358,8 @@ def call_model(ctx, phase, tools, on_text, on_status, ui):
 def run_agent(ctx, phase, allowed, max_steps, stop_tool=None):
     """Model <-> tool loop. Returns: done | stop_tool | error | limit."""
     hidden = set(safelimit.hidden_tools(ctx.task)) | multiagent.hidden_tools(ctx)
-    if allowed and phase != "plan":
-        allowed = set(allowed) | set(mcp.names())
+    if allowed:
+        allowed = set(allowed) | (mcp.READONLY if phase == "plan" else set(mcp.names()))
     schemas = slim_schemas([t["schema"] for n, t in TOOLS.items() if n in allowed and n not in hidden], tight=safelimit.maximum())
     empty = nudges = steps = badjson = trunc = verifs = relogin = err_streak = polish = issue_nudges = 0
     reviewed = False
@@ -713,6 +713,7 @@ def run_turn(ctx, user_text):
     ctx.templates_used = {}
     ctx.changes = []
     ctx.handoff = False
+    mcp.ensure(user_text)
     intent, need_plan = decide_intent(ctx, user_text)
     ctx.intent = intent
     cont = intent == "task" and is_continuation(user_text)    # "continue", "lanjut", /resume: the earlier work goes on
