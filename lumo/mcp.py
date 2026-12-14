@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urljoin, urlparse
 
+from lumo import mcp_auth
 from lumo.config import HOME_DIR, VERSION
 from lumo.state import ToolError, ask
 from lumo.ui import rl
@@ -115,6 +116,8 @@ class Server:
             headers["Mcp-Session-Id"] = self.session
         if self.protocol:
             headers["MCP-Protocol-Version"] = self.protocol
+        if not any(k.lower() == "authorization" for k in headers) and mcp_auth.token(self.url):
+            headers["Authorization"] = "Bearer " + mcp_auth.token(self.url)
         return headers
 
     def _open_sse(self):
@@ -148,9 +151,15 @@ class Server:
         ready.set()
         self.q.put(None)
 
-    def _post(self, msg, timeout):
+    def _post(self, msg, timeout, retry=True):
         req = urllib.request.Request(self.endpoint or self.url, json.dumps(msg).encode("utf-8"), self._headers())
-        with OPEN(req, timeout=timeout) as r:
+        try:
+            response = OPEN(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and retry and mcp_auth.refresh(self.url):
+                return self._post(msg, timeout, False)
+            raise
+        with response as r:
             if self.endpoint:
                 return None                   # HTTP+SSE: the reply arrives on the stream
             self.session = r.headers.get("Mcp-Session-Id") or self.session
@@ -256,7 +265,30 @@ def stop():
         TOOLS.pop(n)
 
 
-def start():
+def _connect(name, spec, login):
+    srv = Server(name, spec)
+    try:
+        srv.start()
+        return srv
+    except urllib.error.HTTPError as e:
+        srv.stop()
+        if e.code != 401 or not srv.url:
+            raise
+        if not (login and sys.stdin.isatty()):
+            raise ToolError("sign-in needed: run /mcp reload")
+        mcp_auth.login(srv.url, e.headers.get("WWW-Authenticate"))
+    srv = Server(name, spec)
+    try:
+        srv.start()
+    except urllib.error.HTTPError as e:
+        if e.code != 401:
+            raise
+        raise ToolError("still 401: check the token, that the URL is the current Copy URL, "
+                        "and that Rustudio is open with MCP on")
+    return srv
+
+
+def start(login=False):
     stop()
     try:
         servers = list(load().items())
@@ -268,8 +300,7 @@ def start():
         try:
             if spec.get("disabled"):
                 continue
-            srv = Server(name, spec)
-            srv.start()
+            srv = _connect(name, spec, login)
             for t in srv.tools:
                 _register(srv, t)
         except Exception as e:
@@ -310,7 +341,7 @@ def add_roblox(url=""):
     data["mcpServers"]["Roblox_Studio"] = spec
     HOME_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    start()
+    start(login=True)
     if "Roblox_Studio" not in SERVERS:
         out("  " + dim("URL saved. Check the server, then /mcp reload, or /mcp roblox with a new URL."))
 
@@ -321,7 +352,7 @@ def command(args):
         if sub == "roblox":
             add_roblox(args[1] if len(args) > 1 else "")
         elif sub == "reload":
-            start()
+            start(login=True)
         else:
             for n, s in SERVERS.items():
                 out("  %s %s" % (n, dim(", ".join(t["name"] for t in s.tools))))
